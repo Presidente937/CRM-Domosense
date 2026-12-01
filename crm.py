@@ -195,6 +195,12 @@ def gestione_contatto_dialog(info_contatto):
             idx_ut = list(dict_utenti.keys()).index(utente_corrente_nome) if (pd.notna(utente_corrente_nome) and utente_corrente_nome in dict_utenti) else 0
             nuovo_assegnato = st.selectbox("Assegnato a Utente", list(dict_utenti.keys()), index=idx_ut, key=f"dialog_ass_{contatto_id}")
         
+        nuove_note = st.text_area(
+            "Note",
+            value=info_contatto['Note'] if pd.notna(info_contatto['Note']) else "",
+            key=f"dialog_note_{contatto_id}"
+        )
+        
         if st.form_submit_button("💾 Salva Modifiche Anagrafica", use_container_width=True):
             if not (nuovo_nome.strip() and nuovo_cognome.strip()):
                 st.error("⚠️ Nome e Cognome non possono essere vuoti!")
@@ -204,8 +210,8 @@ def gestione_contatto_dialog(info_contatto):
                 st.error("⚠️ Il numero di Telefono non è valido.")
             else:
                 esegui_query(
-                    "UPDATE contatti SET nome=:n, cognome=:c, azienda=:a, email=:e, telefono=:t, ruolo=:r, provenienza_lead=:p, utente_id=:uid WHERE id=:id",
-                    {"n": nuovo_nome.strip(), "c": nuovo_cognome.strip(), "a": nuova_azienda.strip(), "e": nuova_email.strip(), "t": nuovo_telefono.strip(), "r": nuovo_ruolo.strip(), "p": nuova_provenienza, "uid": dict_utenti[nuovo_assegnato], "id": int(contatto_id)}
+                    "UPDATE contatti SET nome=:n, cognome=:c, azienda=:a, email=:e, telefono=:t, ruolo=:r, provenienza_lead=:p, note=:note, utente_id=:uid WHERE id=:id",
+                    {"n": nuovo_nome.strip(), "c": nuovo_cognome.strip(), "a": nuova_azienda.strip(), "e": nuova_email.strip(), "t": nuovo_telefono.strip(), "r": nuovo_ruolo.strip(), "p": nuova_provenienza, "note": nuove_note.strip(), "uid": dict_utenti[nuovo_assegnato], "id": int(contatto_id)}
                 )
                 st.cache_data.clear()
                 st.session_state.chiave_griglia_contatti += 1
@@ -231,7 +237,7 @@ def gestione_contatto_dialog(info_contatto):
         st.success("Contatto eliminato!")
         st.rerun()
 
-OPZIONI_PROVENIENZA = ["Social", "BNI", "Fiere/Eventi in presenza"]
+OPZIONI_PROVENIENZA = ["Social", "BNI", "Fiere/Eventi in presenza", "Contatto personale", "Altro"]
 
 # ==================== SCHERMATA DI LOGIN & PERSISTENZA ====================
 
@@ -346,19 +352,6 @@ with st.sidebar:
     col_k1.metric("👥 Contatti", tot_contatti)
     col_k2.metric("📋 Da Fare", tot_da_fare)
 
-# Calcolo contatori dinamico in base alla spunta "mostra_tutti"
-if mostra_tutti:
-    tot_contatti = leggi_query("SELECT COUNT(*) as tot FROM contatti").iloc[0]['tot']
-    tot_da_fare = leggi_query("SELECT COUNT(*) as tot FROM attivita WHERE stato = 'Da fare'").iloc[0]['tot']
-else:
-    tot_contatti = leggi_query("SELECT COUNT(*) as tot FROM contatti WHERE utente_id = :uid", {"uid": st.session_state.user_id}).iloc[0]['tot']
-    tot_da_fare = leggi_query("""
-        SELECT COUNT(*) as tot 
-        FROM attivita a 
-        JOIN contatti c ON a.contatto_id = c.id 
-        WHERE c.utente_id = :uid AND a.stato = 'Da fare'
-    """, {"uid": st.session_state.user_id}).iloc[0]['tot']
-
 
 st.sidebar.write("---")
 if st.sidebar.button("Logout", type="secondary", use_container_width=True):
@@ -369,6 +362,7 @@ if st.sidebar.button("Logout", type="secondary", use_container_width=True):
     
     # Reset della flag del popup attività scadute
     st.session_state.avviso_scadute_mostrato = False
+    st.session_state.vai_a_scadute = False
     
     # Cancella i parametri di sessione dall'URL e la cache
     st.query_params.clear()
@@ -465,7 +459,7 @@ with tab_macro_contatti:
     with sotto_tab_info:
         if mostra_tutti:
             query_contatti = """
-                SELECT c.id, c.nome, c.cognome, c.ruolo, c.azienda, c.provenienza_lead, c.email, c.telefono, u.username as assegnato_a
+                SELECT c.id, c.nome, c.cognome, c.ruolo, c.azienda, c.provenienza_lead, c.email, c.telefono, c.note, u.username as assegnato_a
                 FROM contatti c
                 LEFT JOIN utenti u ON c.utente_id = u.id
                 ORDER BY c.cognome ASC
@@ -473,7 +467,7 @@ with tab_macro_contatti:
             contatti_df = leggi_query(query_contatti)
         else:
             query_contatti = """
-                SELECT c.id, c.nome, c.cognome, c.ruolo, c.azienda, c.provenienza_lead, c.email, c.telefono, u.username as assegnato_a
+                SELECT c.id, c.nome, c.cognome, c.ruolo, c.azienda, c.provenienza_lead, c.email, c.telefono, c.note, u.username as assegnato_a
                 FROM contatti c
                 LEFT JOIN utenti u ON c.utente_id = u.id
                 WHERE c.utente_id = :uid
@@ -489,7 +483,7 @@ with tab_macro_contatti:
                 cerca_termine = st_keyup(
                     "🔍 Cerca contatto (Tempo Reale)", 
                     value="", 
-                    debounce=150,
+                    debounce=350,
                     key=f"cerca_contatto_live_{st.session_state.chiave_griglia_contatti}"
                 ).strip()
             
@@ -513,13 +507,20 @@ with tab_macro_contatti:
                 )
             
             contatti_visualizzazione = contatti_df.copy().reset_index(drop=True)
-            contatti_visualizzazione.columns = ["ID", "Nome", "Cognome", "Ruolo", "Azienda", "Provenienza", "Email", "Telefono", "Assegnato a"]
+            contatti_visualizzazione.columns = ["ID", "Nome", "Cognome", "Ruolo", "Azienda", "Provenienza", "Email", "Telefono", "Note", "Assegnato a"]
             
             if cerca_termine:
+                nome_str = contatti_visualizzazione["Nome"].fillna("").astype(str)
+                cognome_str = contatti_visualizzazione["Cognome"].fillna("").astype(str)
+                azienda_str = contatti_visualizzazione["Azienda"].fillna("").astype(str)
+                
+                nome_cognome = nome_str + " " + cognome_str
+                cognome_nome = cognome_str + " " + nome_str
+                
                 maschera_ricerca = (
-                    contatti_visualizzazione["Nome"].str.contains(cerca_termine, case=False, na=False) |
-                    contatti_visualizzazione["Cognome"].str.contains(cerca_termine, case=False, na=False) |
-                    contatti_visualizzazione["Azienda"].str.contains(cerca_termine, case=False, na=False)
+                    nome_cognome.str.contains(cerca_termine, case=False, regex=False) |
+                    cognome_nome.str.contains(cerca_termine, case=False, regex=False) |
+                    azienda_str.str.contains(cerca_termine, case=False, regex=False)
                 )
                 contatti_visualizzazione = contatti_visualizzazione[maschera_ricerca].reset_index(drop=True)
             
@@ -533,7 +534,7 @@ with tab_macro_contatti:
                 hide_index=True,
                 on_select="rerun",
                 selection_mode="single-row",
-                column_config={"ID": None}, 
+                column_config={"ID": None, "Note": None}, 
                 key=f"griglia_contatti_main_{st.session_state.chiave_griglia_contatti}"
             )
             
@@ -567,11 +568,12 @@ with tab_macro_contatti:
                 email = st.text_input("Email")
                 telefono = st.text_input("Telefono")
                 provenienza = st.selectbox("Provenienza Lead", OPZIONI_PROVENIENZA)
-                # DOPO (Sicuro):
                 lista_nomi_utenti = list(dict_utenti.keys())
                 idx_default = lista_nomi_utenti.index(st.session_state.username) if (st.session_state.username in lista_nomi_utenti) else 0
 
                 assegna_a = st.selectbox("Assegna a Utente", lista_nomi_utenti, index=idx_default)
+            
+            note = st.text_area("Note")
             
             if st.form_submit_button("Salva in Anagrafica"):
                 # 1. Verifica campi obbligatori Nome e Cognome
@@ -586,8 +588,8 @@ with tab_macro_contatti:
                 else:
                     # Se tutti i controlli passano, esegui il salvataggio
                     esegui_query(
-                        "INSERT INTO contatti (nome, cognome, azienda, email, telefono, ruolo, provenienza_lead, utente_id) VALUES (:nome, :cognome, :azienda, :email, :telefono, :ruolo, :prov, :uid)",
-                        {"nome": nome.strip(), "cognome": cognome.strip(), "azienda": azienda.strip(), "email": email.strip(), "telefono": telefono.strip(), "ruolo": ruolo.strip(), "prov": provenienza, "uid": dict_utenti[assegna_a]}
+                        "INSERT INTO contatti (nome, cognome, azienda, email, telefono, ruolo, provenienza_lead, note, utente_id) VALUES (:nome, :cognome, :azienda, :email, :telefono, :ruolo, :prov, :note, :uid)",
+                        {"nome": nome.strip(), "cognome": cognome.strip(), "azienda": azienda.strip(), "email": email.strip(), "telefono": telefono.strip(), "ruolo": ruolo.strip(), "prov": provenienza, "note": note.strip(), "uid": dict_utenti[assegna_a]}
                     )
                     st.cache_data.clear()
                     st.session_state.messaggio_successo_contatto = f"✅ Contatto \"{nome} {cognome}\" aggiunto con successo!"
@@ -707,7 +709,7 @@ with tab_macro_attivita:
                     "🔍 Cerca attività (Contatto, Azienda o Descrizione):", 
                     value="", 
                     key=f"cerca_attivita_input_{st.session_state.chiave_griglia_scadenze}",
-                    debounce=200
+                    debounce=350
                 ).strip()
             
             with col_reset_att:
@@ -716,7 +718,7 @@ with tab_macro_attivita:
                 if st.button("🔄 Reset Filtri", use_container_width=True, key="btn_reset_scadenze"):
                     st.session_state.chiave_griglia_scadenze += 1
                     st.rerun()
-                df_visualizzazione = df_riepilogo.copy()
+            df_visualizzazione = df_riepilogo.copy()
             
             # Applica il filtro drastico: restano SOLO le righe che corrispondono alla ricerca
             if cerca_attivita:
