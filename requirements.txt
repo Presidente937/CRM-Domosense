@@ -6,5 +6,5 @@ psycopg[binary]
 bcrypt
 streamlit-keyup
 extra-streamlit-components
-
+streamlit-calendar
 
