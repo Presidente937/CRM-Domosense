@@ -761,6 +761,10 @@ if sezione_attiva == "👥 Sezione Contatti":
                 contatti_visualizzazione = contatti_visualizzazione[maschera_ricerca].reset_index(drop=True)
             
             contatti_visualizzazione = contatti_visualizzazione.sort_values(by=["Cognome", "Nome"], ascending=True).reset_index(drop=True)
+
+            contatti_visualizzazione = contatti_visualizzazione[
+                ["ID", "Assegnato a", "Nome", "Cognome", "Ruolo", "Azienda", "Provenienza", "Email", "Telefono", "Note", "Data Inserimento", "Contratto"]
+            ]
             
             st.write("👇 **Clicca su una qualsiasi riga della tabella per aprire la scheda del contatto:**")
             
